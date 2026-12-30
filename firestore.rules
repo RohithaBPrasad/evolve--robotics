@@ -1,0 +1,90 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function role() { return signedIn() ? request.auth.token.role : null; }
+    function isAdmin() { return role() == 'admin'; }
+    function isStaff() { return role() == 'staff' || isAdmin(); }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function staffCanAccessCourse(courseId) {
+      return isAdmin() || (role() == 'staff' &&
+        exists(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)) &&
+        courseId in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.courseIds);
+    }
+    function studentHasCourse(courseId) {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/studentProfiles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/studentProfiles/$(request.auth.uid)).data.courseId == courseId;
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid) && request.resource.data.role == 'student';
+      allow update: if (isOwner(uid) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role','status'])) || isAdmin();
+      allow delete: if isAdmin();
+    }
+    match /studentProfiles/{uid} {
+      allow read: if isOwner(uid) || isAdmin() || (isStaff() && resource.data.courseId in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.courseIds);
+      allow create, update: if isOwner(uid) || isAdmin();
+      allow delete: if isAdmin();
+    }
+    match /staffProfiles/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if isAdmin();
+    }
+    match /courses/{courseId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+    match /courseMaterials/{materialId} {
+      allow read: if isAdmin() || staffCanAccessCourse(resource.data.courseId) || (resource.data.published == true && studentHasCourse(resource.data.courseId));
+      allow create: if staffCanAccessCourse(request.resource.data.courseId) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin() || (staffCanAccessCourse(resource.data.courseId) && resource.data.createdBy == request.auth.uid && request.resource.data.createdBy == resource.data.createdBy);
+      allow delete: if isAdmin() || (staffCanAccessCourse(resource.data.courseId) && resource.data.createdBy == request.auth.uid);
+    }
+    match /examMarks/{markId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.published == true && resource.data.studentUid == request.auth.uid);
+      allow create: if staffCanAccessCourse(request.resource.data.courseId) && request.resource.data.createdBy == request.auth.uid;
+      allow update, delete: if isAdmin() || (role() == 'staff' && resource.data.createdBy == request.auth.uid);
+    }
+    match /registrations/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+    match /payments/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.studentUid == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.studentUid == request.auth.uid && request.resource.data.status == 'pending';
+      allow update, delete: if isAdmin();
+    }
+    match /receipts/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.studentUid == request.auth.uid);
+      allow write: if isAdmin();
+    }
+    match /certificates/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.studentUid == request.auth.uid);
+      allow write: if isAdmin();
+    }
+    match /announcements/{id} {
+      allow read: if signedIn() && resource.data.published == true || isAdmin();
+      allow write: if isAdmin();
+    }
+    match /placementOpportunities/{id} {
+      allow read: if signedIn() && resource.data.published == true || isAdmin();
+      allow write: if isAdmin();
+    }
+    match /staffAssignments/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if isAdmin();
+    }
+    match /portalSettings/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+    match /auditLogs/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

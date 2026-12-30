@@ -1,0 +1,39 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function role() { return signedIn() ? request.auth.token.role : null; }
+    function admin() { return role() == 'admin'; }
+    function staffCourse(courseId) {
+      return admin() || (role() == 'staff' &&
+        firestore.exists(/databases/(default)/documents/staffAssignments/$(request.auth.uid)) &&
+        courseId in firestore.get(/databases/(default)/documents/staffAssignments/$(request.auth.uid)).data.courseIds);
+    }
+    match /student-documents/{uid}/{allPaths=**} {
+      allow read, write: if admin() || (signedIn() && request.auth.uid == uid);
+    }
+    match /payment-proofs/{uid}/{allPaths=**} {
+      allow read: if admin() || (signedIn() && request.auth.uid == uid);
+      allow create: if signedIn() && request.auth.uid == uid && request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+      allow update, delete: if admin();
+    }
+    match /course-content/{courseId}/{allPaths=**} {
+      allow read: if staffCourse(courseId) || (signedIn() &&
+        firestore.exists(/databases/(default)/documents/studentProfiles/$(request.auth.uid)) &&
+        firestore.get(/databases/(default)/documents/studentProfiles/$(request.auth.uid)).data.courseId == courseId);
+      allow write: if staffCourse(courseId);
+    }
+    match /receipts/{uid}/{allPaths=**} {
+      allow read: if admin() || (signedIn() && request.auth.uid == uid);
+      allow write: if admin();
+    }
+    match /certificates/{uid}/{allPaths=**} {
+      allow read: if admin() || (signedIn() && request.auth.uid == uid);
+      allow write: if admin();
+    }
+    match /portal-assets/{allPaths=**} {
+      allow read: if signedIn();
+      allow write: if admin();
+    }
+  }
+}

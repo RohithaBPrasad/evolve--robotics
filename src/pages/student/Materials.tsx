@@ -1,0 +1,30 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Download, FileText, RefreshCw, Search } from 'lucide-react';
+import StudentLayout from '@/components/StudentLayout';
+import { getDb, getBucket } from '@/lib/firebase/app';
+import { getFirebaseAuth } from '@/lib/firebase/auth';
+import { collection, getDocs, query, where, orderBy } from 'firebase/firestore';
+import { ref, getDownloadURL } from 'firebase/storage';
+type Material={id:string;title:string;description?:string;resourceType:string;moduleName?:string;storagePath:string;createdAt:any;courseId:string};
+type Mark={id:string;examTitle:string;marksObtained:number;maxMarks:number;remarks?:string;createdAt:any;courseId:string};
+type Course={id:string;name:string};
+const typeLabel=(s:string)=>({syllabus:'Syllabus',classwork:'Classwork',notes:'Notes',exam_paper:'Exam paper',other:'Other'}[s]||s);
+export default function MaterialsPage(){
+ const [materials,setMaterials]=useState<Material[]>([]),[marks,setMarks]=useState<Mark[]>([]),[courses,setCourses]=useState<Course[]>([]);
+ const [search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[loading,setLoading]=useState(true),[error,setError]=useState('');
+ const load=useCallback(async()=>{setLoading(true);setError('');try{
+   const user=getFirebaseAuth().currentUser;if(!user)throw new Error('Please log in to view your learning materials.');
+   const [mr,cr,er]=await Promise.all([
+     getDocs(query(collection(getDb(),'courseMaterials'),where('published','==',true),orderBy('createdAt','desc'))),
+     getDocs(collection(getDb(),'courses')),
+     getDocs(query(collection(getDb(),'examMarks'),where('studentUid','==',user.uid),where('published','==',true),orderBy('createdAt','desc')))
+   ]);
+   setMaterials(mr.docs.map(d=>({id:d.id,...d.data()} as Material)));setCourses(cr.docs.map(d=>({id:d.id,...d.data()} as Course)));setMarks(er.docs.map(d=>({id:d.id,...d.data()} as Mark)));
+ }catch(e){setError(e instanceof Error?e.message:'Unable to load Firebase learning content.')}finally{setLoading(false)}},[]);
+ useEffect(()=>{void load()},[load]);
+ async function openFile(m:Material){try{const url=await getDownloadURL(ref(getBucket(),m.storagePath));window.open(url,'_blank','noopener,noreferrer')}catch(e){setError(e instanceof Error?e.message:'Unable to open this file. Check Storage rules.')}}
+ const shown=materials.filter(m=>(filter==='all'||m.resourceType===filter)&&`${m.title} ${m.description||''} ${m.moduleName||''}`.toLowerCase().includes(search.toLowerCase()));
+ const courseName=(id:string)=>courses.find(c=>c.id===id)?.name||'Course';
+ return <StudentLayout><div className="space-y-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-extrabold text-foreground">Learning Materials</h1><p className="mt-1 text-sm text-muted-foreground">Live content published by Evolve Robotics staff.</p></div><button onClick={()=>void load()} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-sm"><RefreshCw size={16}/> Refresh</button></div>{error&&<div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}<div className="flex flex-col gap-3 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground"/><input className="input-field pl-9" placeholder="Search resources" value={search} onChange={e=>setSearch(e.target.value)}/></div><select className="input-field sm:max-w-56" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All resource types</option>{types.map(t=><option key={t} value={t}>{typeLabel(t)}</option>)}</select></div>{loading?<p className="py-12 text-center text-sm text-muted-foreground">Loading Firebase content…</p>:shown.length===0?<div className="rounded-2xl border border-dashed border-border py-14 text-center"><FileText className="mx-auto mb-3 h-10 w-10 text-muted-foreground"/><p className="font-semibold">No published resources found</p></div>:<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{shown.map(m=><article key={m.id} className="glass-card rounded-2xl p-5"><div className="mb-3 flex items-center justify-between gap-2"><span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{typeLabel(m.resourceType)}</span><FileText className="h-5 w-5 text-muted-foreground"/></div><h2 className="font-bold text-foreground">{m.title}</h2>{m.description&&<p className="mt-2 text-sm text-muted-foreground">{m.description}</p>}<p className="mt-3 text-xs text-muted-foreground">{courseName(m.courseId)}{m.moduleName?` · ${m.moduleName}`:''}</p><button onClick={()=>void openFile(m)} className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-primary/10 py-2.5 text-sm font-semibold text-primary hover:bg-primary hover:text-white"><Download size={16}/> View / Download</button></article>)}</div>}<section className="space-y-3"><div><h2 className="text-xl font-bold text-foreground">Exam results</h2><p className="text-sm text-muted-foreground">Marks become visible here when staff publish them.</p></div>{marks.length===0?<div className="rounded-xl border border-border p-5 text-sm text-muted-foreground">No published marks available.</div>:<div className="overflow-x-auto rounded-xl border border-border bg-card"><table className="w-full text-left text-sm"><thead className="bg-muted/50"><tr><th className="p-3">Assessment</th><th className="p-3">Course</th><th className="p-3">Score</th></tr></thead><tbody className="divide-y divide-border">{marks.map(m=><tr key={m.id}><td className="p-3 font-semibold">{m.examTitle}{m.remarks&&<p className="text-xs font-normal text-muted-foreground">{m.remarks}</p>}</td><td className="p-3">{courseName(m.courseId)}</td><td className="p-3 font-semibold">{m.marksObtained} / {m.maxMarks}</td></tr>)}</tbody></table></div>}</section></div></StudentLayout>
+}
+const types=['syllabus','classwork','notes','exam_paper','other'];
